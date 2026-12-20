@@ -10,9 +10,9 @@ Browser ──▶ client (Vercel, static) ──▶ api (Cloud Run) ──▶ ai
 
 - **client** — static Vite build on Vercel.
 - **api** — Docker image on Cloud Run, **request-based billing**,
-  min instances 1 ([for now](#min-instances)), startup CPU boost.
+  min instances 0 ([scales to zero](#min-instances)), startup CPU boost.
 - **ai-service** — Docker image on Cloud Run, **instance-based billing**,
-  min instances 1 ([for now](#min-instances)), startup CPU boost.
+  | Min instances | 0 ([Min instances](#min-instances)) | 0 (a cold start is ~5–15 s; the client warms it once a user is signed in, never for anonymous page views) |
 - **Database** — the existing Supabase project; tables are owned by the api's
   Prisma migrations.
 
@@ -170,7 +170,7 @@ region.
 | Billing               | **Request-based** (CPU only during requests)                                           | **Instance-based** (CPU always allocated while an instance runs)                                                                                                                                                                     |
 | Why                   | Pure request/response; idle costs nothing                                              | Background work after a response: on-demand ingestion, trace export                                                                                                                                                                  |
 | CPU / memory          | 1 vCPU / 512 MiB                                                                       | 1 vCPU / 1 GiB (measured ~200 MiB; headroom for ingestion and bursts)                                                                                                                                                                |
-| Min instances         | 1 while GCP credits last, then 0 ([Min instances](#min-instances))                     | 1 while GCP credits last, then 0 (a cold start is ~5–15 s; the client warms it once a user is signed in, never for anonymous page views)                                                                                              |
+| Min instances         | 1 while GCP credits last, then 0 ([Min instances](#min-instances))                     | 1 while GCP credits last, then 0 (a cold start is ~5–15 s; the client warms it once a user is signed in, never for anonymous page views)                                                                                             |
 | Max instances         | 2 (cost cap)                                                                           | 1 (cost cap; one instance handles this traffic)                                                                                                                                                                                      |
 | Concurrency           | 80                                                                                     | 20 (one async worker; chat turns are I/O-bound)                                                                                                                                                                                      |
 | Request timeout       | 600 s (chat streams are one long request)                                              | 600 s                                                                                                                                                                                                                                |
@@ -215,21 +215,20 @@ requests for 3 s (`--timeout-graceful-shutdown 3`), stops background ingestion
 
 ### Min instances
 
-**Min instances is 1 for both services while the GCP credits last (until
-December).** One instance of each stays warm, so no request waits for a cold
-start. The ai-service is billed around the clock (instance-based billing); the
-idle api instance is billed at Cloud Run's lower idle rate. Startup CPU boost
-stays on for both.
+**Min instances is 0 for both services.** They scale to zero when idle, so the
+first request after an idle period waits for a cold start; the warm-up and
+cold-start handling ([below](#cold-starts-and-warm-up)) cover that. Startup CPU
+boost stays on for both. It was 1 (always warm) until the GCP credits expired
+in December 2026.
 
 CD sets both on every deploy (`MIN_INSTANCES` in `.github/workflows/deploy.yml`,
 applied by `.github/scripts/deploy-service.sh` with `--min-instances` and
 `--cpu-boost`). A change to either file redeploys both services.
 
-**To set it back to 0** (when the credits run out): change `MIN_INSTANCES: 1`
-to `MIN_INSTANCES: 0` in `.github/workflows/deploy.yml` and merge it into
-`main`. CD redeploys both services with min instances 0 and they scale to zero
-again; the warm-up and cold-start handling ([below](#cold-starts-and-warm-up))
-already cover that.
+**To keep them warm again**, change `MIN_INSTANCES: 0` to `MIN_INSTANCES: 1`
+in `.github/workflows/deploy.yml` and merge it into `main`. The ai-service is
+then billed around the clock (instance-based billing); the idle api instance is
+billed at Cloud Run's lower idle rate.
 
 ### First deployment, step by step
 
@@ -842,9 +841,9 @@ Supabase's redirect URLs) or test against production only.
 
 Authentication → URL Configuration:
 
-| Setting       | Value                                                                                                                      |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Site URL      | `https://equitylens-research.vercel.app` (or your custom domain)                                                           |
+| Setting       | Value                                                                                                                                                                                                           |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Site URL      | `https://equitylens-research.vercel.app` (or your custom domain)                                                                                                                                                |
 | Redirect URLs | `https://equitylens-research.vercel.app/reset-password` and `https://equitylens-research.vercel.app/login`, plus `http://localhost:5173/reset-password` and `http://localhost:5173/login` for local development |
 
 `/login` is where Google sign-in and the sign-up confirmation link return;
